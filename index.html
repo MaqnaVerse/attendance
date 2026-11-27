@@ -80,13 +80,79 @@
     window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; pushState(); });
     window.addEventListener('appinstalled', function () { deferred = null; try { localStorage.setItem(PREFIX + 'installed', '1'); } catch (e) { } pushState(); });
     if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () { }); });
+
+    /* ---- Notifikasi telefon (Firebase Cloud Messaging) ----
+       Token peranti diambil di halaman ini (bukan dalam iframe Google) dan dihantar kepada app untuk disimpan di server.
+       iPhone: perlu iOS 16.4+ dan app dibuka dari Home Screen. Kebenaran mesti diminta melalui tekanan butang di halaman ini. */
+    var FB_CFG = { apiKey: 'AIzaSyDujtFPvJHPl9XrcpUY1gXSV09v_fW__Js', authDomain: 'attendance-22de2.firebaseapp.com', projectId: 'attendance-22de2',
+      storageBucket: 'attendance-22de2.firebasestorage.app', messagingSenderId: '378250778707', appId: '1:378250778707:web:ec0d8c02a78be65fac4ea6' };
+    var VAPID = 'BKBybYZhHFBBHbRmo5yEeF4VxMR0KmedOqxfvdls-VeGx3I5IkhJ1epFsqTUR5a49QaTHJxNWnoHUO_fkWXt0fM';
+    var FB_VER = '10.14.1', fbP = null, pendingTab = '';
+    function pushSupported() { return 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window; }
+    function loadJs(src) { return new Promise(function (ok, bad) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { bad(new Error('Gagal muat ' + src)); }; document.head.appendChild(s); }); }
+    function fb() {
+      if (!fbP) fbP = loadJs('https://www.gstatic.com/firebasejs/' + FB_VER + '/firebase-app-compat.js')
+        .then(function () { return loadJs('https://www.gstatic.com/firebasejs/' + FB_VER + '/firebase-messaging-compat.js'); })
+        .then(function () { if (!firebase.apps.length) firebase.initializeApp(FB_CFG); return firebase.messaging(); })
+        .catch(function (err) { fbP = null; throw err; });
+      return fbP;
+    }
+    function swReg() { return navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; }); }
+    function getTok() { return Promise.all([fb(), swReg()]).then(function (r) { return r[0].getToken({ vapidKey: VAPID, serviceWorkerRegistration: r[1] }); }); }
+    function pushInfo(withToken) {
+      var st = installState(), o = { sup: pushSupported(), perm: pushSupported() ? Notification.permission : 'unsupported', ios: st.ios, standalone: st.standalone, android: st.android };
+      if (!withToken || !o.sup || o.perm !== 'granted') return Promise.resolve(o);
+      return getTok().then(function (t) { o.token = t || ''; return o; }, function (err) { o.error = String(err && err.message || err); return o; });
+    }
+    // Lembaran kecil di halaman ini — tekanan butang di sini membolehkan pelayar (terutama iPhone) tunjuk dialog kebenaran
+    function askPush() {
+      if (!pushSupported()) return Promise.resolve({ ok: false, error: 'unsupported' });
+      if (Notification.permission === 'denied') return Promise.resolve({ ok: false, perm: 'denied' });
+      return new Promise(function (done) {
+        var ov = document.createElement('div');
+        ov.setAttribute('style', 'position:fixed;inset:0;z-index:9;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif');
+        ov.innerHTML = '<div style="width:min(420px,100%);margin:12px;padding:22px 20px calc(18px + env(safe-area-inset-bottom));border-radius:22px;background:#15171b;border:1px solid rgba(255,255,255,.1);color:#f2f3f5;box-shadow:0 20px 60px rgba(0,0,0,.6)">' +
+          '<div style="font-size:30px;line-height:1">🔔</div><div style="font-size:19px;font-weight:700;margin:10px 0 6px">Notifikasi telefon</div>' +
+          '<div style="font-size:14px;color:#a3a7b0;line-height:1.5">Terima makluman claim, cuti, announcement dan tugasan terus di telefon walaupun app ditutup. Tekan <b style="color:#fff">Benarkan</b>, kemudian <b style="color:#fff">Allow</b> pada dialog yang keluar.</div>' +
+          '<div style="display:flex;gap:10px;margin-top:18px"><button type="button" data-x="no" style="flex:1;padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#f2f3f5;font:inherit;font-weight:600">Nanti</button>' +
+          '<button type="button" data-x="yes" style="flex:1;padding:12px;border-radius:12px;border:0;background:#2f6bff;color:#fff;font:inherit;font-weight:700">Benarkan</button></div></div>';
+        document.body.appendChild(ov);
+        var fin = function (v) { if (ov.parentNode) ov.parentNode.removeChild(ov); done(v); };
+        ov.addEventListener('click', function (ev) {
+          var b = ev.target.closest && ev.target.closest('[data-x]');
+          if (!b && ev.target !== ov) return;
+          if (!b || b.getAttribute('data-x') === 'no') return fin({ ok: false, perm: Notification.permission, cancelled: true });
+          b.disabled = true; b.textContent = 'Sebentar…';
+          fb().catch(function () { });   // mula muat SDK serentak
+          Promise.resolve(Notification.requestPermission()).then(function (p) {
+            if (p !== 'granted') return fin({ ok: false, perm: p });
+            return getTok().then(function (t) { fin({ ok: !!t, perm: p, token: t || '' }); });
+          }).catch(function (err) { fin({ ok: false, perm: Notification.permission, error: String(err && err.message || err) }); });
+        });
+      });
+    }
+    function pushOff() {
+      if (!pushSupported() || Notification.permission !== 'granted') return Promise.resolve({ ok: true });
+      return Promise.all([fb(), swReg()]).then(function (r) { return r[0].deleteToken(); }).then(function () { return { ok: true }; }, function (err) { return { ok: false, error: String(err && err.message || err) }; });
+    }
+    // Klik pada notifikasi → buka tab berkaitan dalam app
+    function sendTab(tab) { if (!appWin) { pendingTab = tab; return; } pendingTab = ''; try { appWin.postMessage({ app: 'maqna-att', op: 'goTab', value: String(tab).slice(0, 20) }, appOrigin); } catch (e) { } }
+    try { var qt = new URLSearchParams(location.search).get('tab'); if (qt && /^[a-z]{1,20}$/.test(qt)) pendingTab = qt; } catch (e) { }
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) { var d = e.data; if (d && typeof d.maqnaTab === 'string') { try { window.focus(); } catch (x) { } sendTab(d.maqnaTab); } });
     var FROM = /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/;
     window.addEventListener('message', function (e) {
       var d = e.data;
       if (!FROM.test(e.origin) || !d || d.app !== 'maqna-att' || !e.source) return;
-      if (['get', 'set', 'del', 'installState', 'install'].indexOf(d.op) < 0 || !/^[a-z_]{1,20}$/.test(String(d.key))) return;
+      if (['get', 'set', 'del', 'installState', 'install', 'pushState', 'pushEnable', 'pushDisable'].indexOf(d.op) < 0 || !/^[a-z_]{1,20}$/.test(String(d.key))) return;
       var out = { app: 'maqna-att', id: d.id };
+      var firstContact = !appWin;
       appWin = e.source; appOrigin = e.origin;   // untuk hantar status install bila berubah
+      if (firstContact && pendingTab) sendTab(pendingTab);
+      if (d.op === 'pushState' || d.op === 'pushEnable' || d.op === 'pushDisable') {
+        var reply = function (v) { out.value = JSON.stringify(v); try { e.source.postMessage(out, e.origin); } catch (x) { } };
+        (d.op === 'pushState' ? pushInfo(true) : d.op === 'pushEnable' ? askPush() : pushOff()).then(reply, function (err) { reply({ ok: false, error: String(err && err.message || err) }); });
+        return;
+      }
       if (d.op === 'installState') { out.value = JSON.stringify(installState()); e.source.postMessage(out, e.origin); return; }
       if (d.op === 'install') {   // dipanggil semasa staf tekan butang Install dalam app (aktiviti pengguna)
         if (!deferred) { out.value = 'unavailable'; e.source.postMessage(out, e.origin); return; }
