@@ -139,10 +139,27 @@
     function sendTab(tab) { if (!appWin) { pendingTab = tab; return; } pendingTab = ''; try { appWin.postMessage({ app: 'maqna-att', op: 'goTab', value: String(tab).slice(0, 20) }, appOrigin); } catch (e) { } }
     try { var qt = new URLSearchParams(location.search).get('tab'); if (qt && /^[a-z]{1,20}$/.test(qt)) pendingTab = qt; } catch (e) { }
     if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) { var d = e.data; if (d && typeof d.maqnaTab === 'string') { try { window.focus(); } catch (x) { } sendTab(d.maqnaTab); } });
+    /* ---- Betulkan sentuhan tersasar (iPhone / Android) ----
+       Selepas papan kekunci ditutup, pelayar kadang biarkan halaman ini ter-scroll sedikit: paparan nampak betul
+       tetapi kawasan sentuhan lari (butang Home / notifikasi tidak kena). Kembalikan ke kedudukan 0. */
+    function vpFix() {
+      var vv = window.visualViewport;
+      if (vv && vv.height < window.innerHeight * 0.8) return;   // papan kekunci masih terbuka
+      if (window.scrollX || window.scrollY || document.documentElement.scrollTop || document.body.scrollTop) {
+        window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0;
+      }
+    }
+    function vpFixSoon() { setTimeout(vpFix, 60); setTimeout(vpFix, 350); setTimeout(vpFix, 800); }
+    if (window.visualViewport) { window.visualViewport.addEventListener('resize', vpFixSoon); window.visualViewport.addEventListener('scroll', vpFixSoon); }
+    window.addEventListener('scroll', vpFixSoon);
+    window.addEventListener('orientationchange', vpFixSoon);
+    window.addEventListener('pageshow', vpFixSoon);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) vpFixSoon(); });
     var FROM = /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/;
     window.addEventListener('message', function (e) {
       var d = e.data;
       if (!FROM.test(e.origin) || !d || d.app !== 'maqna-att' || !e.source) return;
+      if (d.op === 'vpfix') { vpFixSoon(); return; }
       if (['get', 'set', 'del', 'installState', 'install', 'pushState', 'pushEnable', 'pushDisable'].indexOf(d.op) < 0 || !/^[a-z_]{1,20}$/.test(String(d.key))) return;
       var out = { app: 'maqna-att', id: d.id };
       var firstContact = !appWin;
