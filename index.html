@@ -150,16 +150,19 @@
       }
     }
     function vpFixSoon() { setTimeout(vpFix, 60); setTimeout(vpFix, 350); setTimeout(vpFix, 800); }
-    if (window.visualViewport) { window.visualViewport.addEventListener('resize', vpFixSoon); window.visualViewport.addEventListener('scroll', vpFixSoon); }
-    window.addEventListener('scroll', vpFixSoon);
-    window.addEventListener('orientationchange', vpFixSoon);
-    window.addEventListener('pageshow', vpFixSoon);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) vpFixSoon(); });
+    var TOUCH = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);   // telefon / tablet sahaja
+    if (TOUCH) {
+      if (window.visualViewport) { window.visualViewport.addEventListener('resize', vpFixSoon); window.visualViewport.addEventListener('scroll', vpFixSoon); }
+      window.addEventListener('scroll', vpFixSoon);
+      window.addEventListener('orientationchange', vpFixSoon);
+      window.addEventListener('pageshow', vpFixSoon);
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) vpFixSoon(); });
+    }
     var FROM = /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/;
     window.addEventListener('message', function (e) {
       var d = e.data;
       if (!FROM.test(e.origin) || !d || d.app !== 'maqna-att' || !e.source) return;
-      if (d.op === 'vpfix') { vpFixSoon(); return; }
+      if (d.op === 'vpfix') { if (TOUCH) vpFixSoon(); return; }
       if (['get', 'set', 'del', 'installState', 'install', 'pushState', 'pushEnable', 'pushDisable'].indexOf(d.op) < 0 || !/^[a-z_]{1,20}$/.test(String(d.key))) return;
       var out = { app: 'maqna-att', id: d.id };
       var firstContact = !appWin;
