@@ -159,10 +159,40 @@
       document.addEventListener('visibilitychange', function () { if (!document.hidden) vpFixSoon(); });
     }
     var FROM = /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/;
+    /* Cetak borang (cuti, claim, slip…): app dalam iframe Apps Script tidak boleh cetak di iPhone / Android.
+       App hantar HTML borang ke sini → dipapar di halaman utama dengan butang Cetak sebenar (window.print di dokumen atas). */
+    function cleanHtml(html) {
+      var doc = new DOMParser().parseFromString('<div>' + html + '</div>', 'text/html');
+      Array.prototype.forEach.call(doc.querySelectorAll('script,iframe,object,embed,link,meta,base,form'), function (n) { n.remove(); });
+      Array.prototype.forEach.call(doc.querySelectorAll('*'), function (n) {
+        Array.prototype.slice.call(n.attributes).forEach(function (a) {
+          if (/^on/i.test(a.name) || (/^(href|src|xlink:href)$/i.test(a.name) && !/^(data:image\/|https:)/i.test(a.value))) n.removeAttribute(a.name);
+        });
+      });
+      return doc.body.firstChild.innerHTML;
+    }
+    function closePrintHost() { var h = document.getElementById('printView'), c = document.getElementById('pvCss'); if (h) h.remove(); if (c) c.remove(); document.documentElement.style.overflow = ''; }
+    function showPrint(html, css) {
+      closePrintHost();
+      var st = document.createElement('style'); st.id = 'pvCss';
+      st.textContent = css.replace(/<\/?style/gi, '') +
+        '#printView{position:fixed;inset:0;z-index:2147483000;overflow:auto;-webkit-overflow-scrolling:touch;background:rgba(5,6,8,.95);padding:calc(env(safe-area-inset-top) + 14px) 12px calc(env(safe-area-inset-bottom) + 40px)}' +
+        '#printView .pv-bar{display:flex;gap:10px;justify-content:center;margin:0 auto 14px;max-width:820px;flex-wrap:wrap}' +
+        '#printView .pvb{font:600 15px/1 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:14px 20px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#fff;cursor:pointer}' +
+        '#printView .pvb.p{background:#3b82f6;border-color:#3b82f6}' +
+        '@media print{html,body{background:#fff!important;overflow:visible!important}body>*:not(#printView){display:none!important}#printView{position:static!important;background:#fff!important;padding:0!important;overflow:visible!important}#printView .pv-bar{display:none!important}}';
+      document.head.appendChild(st);
+      var host = document.createElement('div'); host.id = 'printView';
+      host.innerHTML = '<div class="pv-bar"><button type="button" class="pvb p" id="pvPrint">🖨 Cetak / Simpan PDF</button><button type="button" class="pvb" id="pvClose">Tutup</button></div>' + cleanHtml(html);
+      document.body.appendChild(host); document.documentElement.style.overflow = 'hidden';
+      document.getElementById('pvPrint').onclick = function () { window.print(); };
+      document.getElementById('pvClose').onclick = closePrintHost;
+    }
     window.addEventListener('message', function (e) {
       var d = e.data;
       if (!FROM.test(e.origin) || !d || d.app !== 'maqna-att' || !e.source) return;
       if (d.op === 'vpfix') { if (TOUCH) vpFixSoon(); return; }
+      if (d.op === 'print') { showPrint(String(d.value || ''), String(d.css || '')); try { e.source.postMessage({ app: 'maqna-att', op: 'printOk', id: d.id }, e.origin); } catch (x) { } return; }
       if (['get', 'set', 'del', 'installState', 'install', 'pushState', 'pushEnable', 'pushDisable'].indexOf(d.op) < 0 || !/^[a-z_]{1,20}$/.test(String(d.key))) return;
       var out = { app: 'maqna-att', id: d.id };
       var firstContact = !appWin;
