@@ -180,13 +180,88 @@
         '#printView .pv-bar{display:flex;gap:10px;justify-content:center;margin:0 auto 14px;max-width:820px;flex-wrap:wrap}' +
         '#printView .pvb{font:600 15px/1 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:14px 20px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#fff;cursor:pointer}' +
         '#printView .pvb.p{background:#3b82f6;border-color:#3b82f6}' +
-        '@media print{html,body{background:#fff!important;overflow:visible!important}body>*:not(#printView){display:none!important}#printView{position:static!important;background:#fff!important;padding:0!important;overflow:visible!important}#printView .pv-bar{display:none!important}}';
+        '#printView .pv-msg{max-width:820px;margin:-4px auto 12px;text-align:center;color:#cbd5e1;font:500 13px/1.4 system-ui,-apple-system,sans-serif}#printView .pv-msg:empty{display:none}' +
+        '@media print{html,body{background:#fff!important;overflow:visible!important}body>*:not(#printView){display:none!important}#printView{position:static!important;background:#fff!important;padding:0!important;overflow:visible!important}#printView .pv-bar,#printView .pv-msg{display:none!important}}';
       document.head.appendChild(st);
       var host = document.createElement('div'); host.id = 'printView';
-      host.innerHTML = '<div class="pv-bar"><button type="button" class="pvb p" id="pvPrint">🖨 Cetak / Simpan PDF</button><button type="button" class="pvb" id="pvClose">Tutup</button></div>' + cleanHtml(html);
+      // iPhone "Add to Home Screen" (standalone) TIDAK sokong window.print → butang utama jana PDF & buka menu Kongsi
+      var noPrint = IOS_APP;
+      host.innerHTML = '<div class="pv-bar">' +
+        '<button type="button" class="pvb p" id="pvPdf">📄 Simpan / Kongsi PDF</button>' +
+        (noPrint ? '' : '<button type="button" class="pvb" id="pvPrint">🖨 Cetak</button>') +
+        '<button type="button" class="pvb" id="pvClose">Tutup</button></div><div class="pv-msg" id="pvMsg"></div>' + cleanHtml(html);
       document.body.appendChild(host); document.documentElement.style.overflow = 'hidden';
-      document.getElementById('pvPrint').onclick = function () { window.print(); };
+      if (!noPrint) document.getElementById('pvPrint').onclick = function () { window.print(); };
       document.getElementById('pvClose').onclick = closePrintHost;
+      var pdfBtn = document.getElementById('pvPdf'), msg = document.getElementById('pvMsg'), file = null, busy = false;
+      var name = 'Borang-' + ((host.querySelector('.paper .ref b') || {}).textContent || 'MAQNA').replace(/[^\w-]+/g, '') + '.pdf';
+      var share = function () {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          return navigator.share({ files: [file], title: name }).then(function () { msg.textContent = ''; }, function (err) {
+            if (err && err.name === 'AbortError') return;   // pengguna tutup menu kongsi
+            msg.textContent = 'PDF sedia — tekan butang sekali lagi untuk Simpan / Kongsi.';
+          });
+        }
+        var url = URL.createObjectURL(file), a = document.createElement('a');   // tiada Web Share (PC / sesetengah Android) → muat turun
+        a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+        msg.textContent = 'PDF dimuat turun: ' + name;
+      };
+      pdfBtn.onclick = function () {
+        if (busy) return;
+        if (file) return share();
+        busy = true; pdfBtn.textContent = '⏳ Menyediakan PDF…';
+        makePdf(host, css).then(function (blob) {
+          file = new File([blob], name, { type: 'application/pdf' });
+          busy = false; pdfBtn.textContent = '📤 Simpan / Kongsi PDF';
+          return share();
+        }).catch(function (err) {
+          busy = false; pdfBtn.textContent = '📄 Simpan / Kongsi PDF';
+          msg.textContent = 'Gagal sediakan PDF (' + (err && err.message || err) + '). Semak internet dan cuba lagi.';
+        });
+      };
+    }
+    var IOS_APP = (window.navigator.standalone === true) || (/iPad|iPhone|iPod/.test(navigator.userAgent) && window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+    function loadJs(src) { return new Promise(function (ok, no) { var sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = function () { no(new Error('tidak dapat muat ' + src.split('/').pop())); }; document.head.appendChild(sc); }); }
+    var LIBS = null;
+    function libs() {
+      return LIBS || (LIBS = Promise.all([
+        window.html2canvas ? 0 : loadJs('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'),
+        window.jspdf ? 0 : loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')
+      ]).catch(function (e) { LIBS = null; throw e; }));
+    }
+    /* Jana PDF A4: setiap .paper dilukis dalam iframe tersembunyi selebar 794px (susun atur A4, bukan susun atur telefon),
+       kemudian dipecah ikut muka surat A4. */
+    function makePdf(host, css) {
+      return libs().then(function () {
+        var fr = document.createElement('iframe');
+        fr.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;visibility:hidden';
+        document.body.appendChild(fr);
+        var d = fr.contentDocument;
+        d.open(); d.write('<!doctype html><html><head><meta charset="utf-8"><style>' + css.replace(/<\/?style/gi, '') + 'html,body{margin:0;background:#fff}.paper{max-width:none!important;width:794px;box-sizing:border-box;margin:0!important;border-radius:0!important;box-shadow:none!important}</style></head><body></body></html>'); d.close();
+        var papers = host.querySelectorAll('.paper');
+        var pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' }), first = true;
+        var chain = Promise.resolve();
+        Array.prototype.forEach.call(papers, function (p) {
+          chain = chain.then(function () {
+            d.body.innerHTML = p.outerHTML;
+            var el = d.body.firstChild;
+            return Promise.all(Array.prototype.map.call(d.images, function (im) { return im.complete ? 0 : new Promise(function (r) { im.onload = im.onerror = r; }); }))
+              .then(function () { return window.html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false, windowWidth: 794 }); })
+              .then(function (cv) {
+                var pw = 210, ph = 297, pxPerPage = Math.floor(cv.width * ph / pw), y = 0;
+                while (y < cv.height) {
+                  var h = Math.min(pxPerPage, cv.height - y), part = document.createElement('canvas');
+                  part.width = cv.width; part.height = h; part.getContext('2d').drawImage(cv, 0, y, cv.width, h, 0, 0, cv.width, h);
+                  if (!first) pdf.addPage(); first = false;
+                  pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pw, h * pw / cv.width);
+                  y += h;
+                }
+              });
+          });
+        });
+        return chain.then(function () { fr.remove(); return pdf.output('blob'); }, function (e) { fr.remove(); throw e; });
+      });
     }
     window.addEventListener('message', function (e) {
       var d = e.data;
